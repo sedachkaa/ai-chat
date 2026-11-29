@@ -305,6 +305,30 @@ footer{border-top:1px solid var(--line);background:var(--surface);padding:14px 2
 }
 .act-code .rm{color:var(--bad)}
 .act-code .add{color:var(--good)}
+.bubble.md p{margin:0 0 7px}
+.bubble.md p:last-child{margin-bottom:0}
+.bubble.md ul,.bubble.md ol{margin:6px 0 8px;padding-left:21px}
+.bubble.md li{margin:2px 0}
+.bubble.md strong{font-weight:700;color:var(--text)}
+.bubble.md em{color:var(--text-2)}
+.bubble.md code{
+  background:var(--surface-3);border:1px solid var(--line);
+  padding:1px 5px;border-radius:5px;font:12px var(--mono);
+}
+.bubble.md pre{
+  background:var(--bg-2);border:1px solid var(--line);border-radius:10px;
+  padding:10px 12px;overflow:auto;margin:7px 0;
+}
+.bubble.md pre code{background:none;border:0;padding:0;font-size:12px}
+.bubble.md a{color:var(--accent);text-decoration:underline;word-break:break-all}
+.bubble.md h1,.bubble.md h2,.bubble.md h3,.bubble.md h4{
+  margin:0 0 8px;line-height:1.35;letter-spacing:-.2px;
+}
+.bubble.md h1{font-size:19px}
+.bubble.md h2{font-size:17px}
+.bubble.md h3{font-size:15px}
+.bubble.md h4{font-size:14px}
+.bubble.md hr{border:0;border-top:1px solid var(--line);margin:10px 0}
 .dropzone{
   display:none;position:fixed;inset:0;z-index:80;pointer-events:none;
   background:rgba(8,12,22,.82);backdrop-filter:blur(4px);
@@ -677,6 +701,61 @@ async function newSession(){
   inputEl.focus();
 }
 
+/* ---------- минимальный Markdown-рендерер ---------- */
+function escHtml(s){
+  return String(s).replace(/[&<>"']/g, c => (
+    {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function inlineMd(s){
+  let x = escHtml(s);
+  x = x.replace(/`([^`]+)`/g, '<code>$1</code>');
+  x = x.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  x = x.replace(/__([^_]+)__/g, '<strong>$1</strong>');
+  x = x.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, '<em>$1</em>');
+  x = x.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+                '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  return x;
+}
+function markdown(text){
+  const lines = String(text).split(/\r?\n/);
+  let out = '', list = null, fence = false, code = [];
+  const closeList = () => { if (list){ out += '</' + list + '>'; list = null; } };
+
+  for (const line of lines){
+    if (/^\s*```/.test(line)){
+      if (fence){
+        out += '<pre><code>' + escHtml(code.join('\n')) + '</code></pre>';
+        code = []; fence = false;
+      } else { closeList(); fence = true; }
+      continue;
+    }
+    if (fence){ code.push(line); continue; }
+
+    const h = line.match(/^\s*(#{1,6})\s+(.*)$/);
+    if (h){ closeList(); const n = h[1].length;
+      out += '<h'+n+'>' + inlineMd(h[2]) + '</h'+n+'>'; continue; }
+
+    if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)){
+      closeList(); out += '<hr>'; continue;
+    }
+
+    const li = line.match(/^\s*[-*+]\s+(.*)$/);
+    if (li){ if (list !== 'ul'){ closeList(); out += '<ul>'; list = 'ul'; }
+      out += '<li>' + inlineMd(li[1]) + '</li>'; continue; }
+
+    const ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    if (ol){ if (list !== 'ol'){ closeList(); out += '<ol>'; list = 'ol'; }
+      out += '<li>' + inlineMd(ol[1]) + '</li>'; continue; }
+
+    if (!line.trim()){ closeList(); continue; }
+    closeList();
+    out += '<p>' + inlineMd(line) + '</p>';
+  }
+  closeList();
+  if (fence && code.length) out += '<pre><code>' + escHtml(code.join('\n')) + '</code></pre>';
+  return out;
+}
+
 /* ---------- сообщения ---------- */
 function bubble(role, text, meta, isErr, attachments){
   const wrap = document.createElement('div');
@@ -693,7 +772,12 @@ function bubble(role, text, meta, isErr, attachments){
 
   const b = document.createElement('div');
   b.className = 'bubble' + (isErr ? ' err' : (text === '…' ? ' thinking' : ''));
-  b.textContent = text;
+  if (role === 'assistant' && text !== '…'){
+    b.classList.add('md');
+    b.innerHTML = markdown(text);
+  } else {
+    b.textContent = text;
+  }
   wrap.appendChild(b);
   if (attachments && attachments.length){
     const al = document.createElement('div');
