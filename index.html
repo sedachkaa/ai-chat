@@ -441,6 +441,18 @@ function unpinMenu(){ app.classList.remove('menu-open'); }
 function closeMenu(){ clearTimeout(hideTimer); app.classList.remove('menu-open', 'menu-hover'); }
 
 let sessions = [], cur = null, busy = false, browsePath = '';
+let watchTimer = 0, watching = false;
+
+function rememberSession(id){
+  try{ localStorage.setItem('ai-session', id); }catch(e){}
+}
+
+function stopWatch(){
+  clearInterval(watchTimer); watchTimer = 0;
+  if (watching){
+    watching = false; busy = false; sendEl.disabled = false;
+  }
+}
 
 async function api(url, opts){
   const r = await fetch(url, opts);
@@ -512,7 +524,11 @@ function renderList(){
       e.stopPropagation();
       if (!confirm('Удалить чат «' + s.title + '»?')) return;
       await api('/api/sessions/' + s.id + '/delete', { method:'POST' });
-      if (cur && cur.id === s.id){ cur = null; $('title').textContent = 'Новый чат'; renderMessages(); renderFolder(); }
+      if (cur && cur.id === s.id){
+        stopWatch();
+        try{ localStorage.removeItem('ai-session'); }catch(e){}
+        cur = null; $('title').textContent = 'Новый чат'; renderMessages(); renderFolder();
+      }
       await loadSessions();
     });
     el.appendChild(del);
@@ -524,19 +540,24 @@ function renderList(){
 }
 
 async function openSession(id){
+  stopWatch();
   const d = await api('/api/sessions/' + id);
   if (!d.session) return;
   cur = d.session;
+  rememberSession(cur.id);
   $('title').textContent = cur.title;
   unpinMenu();
   renderList(); renderMessages(); renderFolder();
+  if (cur.running) watchSession(cur.id);
 }
 
 async function newSession(){
+  stopWatch();
   const d = await api('/api/sessions', {
     method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'
   });
   cur = d.session;
+  rememberSession(cur.id);
   $('title').textContent = cur.title;
   unpinMenu();
   await loadSessions();
@@ -610,7 +631,48 @@ async function refreshActivity(sid, container){
     container.appendChild(activityRows(items, 9));
     const last = items[items.length - 1];
     if (last) setStatus((ACT_NAME[last.kind] || last.kind) + ': ' + last.text.slice(0, 24), true);
+    return d;
+  }catch(e){ return null; }
+}
+
+async function reloadCurrent(){
+  if (!cur) return;
+  try{
+    const d = await api('/api/sessions/' + cur.id);
+    if (d.session){
+      cur = d.session;
+      $('title').textContent = cur.title;
+      renderMessages(); renderFolder();
+    }
   }catch(e){}
+  await loadSessions();
+}
+
+/* запрос продолжается на сервере — показываем прогресс и ждём финиш */
+async function watchSession(sid){
+  stopWatch();
+  if (!cur || cur.id !== sid) return;
+  watching = true; busy = true; sendEl.disabled = true;
+  if (threadEl.querySelector('.empty')) threadEl.innerHTML = '';
+  const ph = bubble('assistant', '…');
+  const live = document.createElement('div');
+  live.className = 'live';
+  ph.appendChild(live);
+  setStatus('запрос выполняется…', true);
+
+  const tick = async () => {
+    const d = await refreshActivity(sid, live);
+    if (!cur || cur.id !== sid) return;
+    if (d && d.running === false){
+      stopWatch();
+      ph.remove();
+      await reloadCurrent();
+      setStatus('готов', false);
+      inputEl.focus();
+    }
+  };
+  watchTimer = setInterval(tick, 400);
+  tick();
 }
 
 function metaFor(res, activity){
@@ -670,7 +732,7 @@ function renderMessages(){
     threadEl.appendChild(e);
     return;
   }
-  cur.messages.forEach(m => bubble(m.role, m.content));
+  cur.messages.forEach(m => bubble(m.role, m.content, null, m.error));
   logEl.scrollTop = logEl.scrollHeight;
 }
 
@@ -754,7 +816,9 @@ $('browser').addEventListener('click', e => { if (e.target === $('browser')) $('
 async function send(){
   const text = inputEl.value.trim();
   if (!text || busy) return;
+  stopWatch();
   if (!cur) await newSession();
+  rememberSession(cur.id);
 
   busy = true; sendEl.disabled = true;
   inputEl.value = ''; inputEl.style.height = 'auto';
@@ -763,6 +827,25 @@ async function send(){
   cur.messages = cur.messages || [];
   cur.messages.push({ role:'user', content:text });
   bubble('user', text);
+
+  // сохраняем вопрос сразу, до долгого запроса к модели
+  let saved = false;
+  setStatus('сохраняю…', true);
+  try{
+    const s = await api('/api/message', {
+      method:'POST', headers:{'Content-Type':'application/json'}, keepalive:true,
+      body: JSON.stringify({ sessionID: cur.id, message: text })
+    });
+    if (s.sessionID){
+      cur.id = s.sessionID;
+      rememberSession(cur.id);
+      saved = true;
+    }
+    if (s.session && s.session.title){
+      cur.title = s.session.title; $('title').textContent = cur.title;
+    }
+    await loadSessions();
+  }catch(e){}
 
   setStatus('думаю…', true);
   const ph = bubble('assistant', '…');
@@ -775,7 +858,7 @@ async function send(){
   try{
     const res = await api('/api/chat', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ sessionID: cur.id, message: text, model: modelEl.value || null })
+      body: JSON.stringify({ sessionID: cur.id, message: text, model: modelEl.value || null, saved: saved })
     });
     clearInterval(poll);
     ph.remove();
@@ -787,6 +870,7 @@ async function send(){
       setStatus('готов', false);
       await loadSessions();
     }else{
+      cur.messages = res.messages || cur.messages;
       const tr = res.trace || [];
       const allLimit = tr.length && tr.every(x => /лимит/i.test(x.error || ''));
       if (allLimit){
@@ -906,7 +990,10 @@ document.addEventListener('keydown', e => {
     $('hint').textContent = 'моделей: ' + m.models.length;
   }catch(e){ $('hint').textContent = 'нет списка моделей'; }
   await loadSessions();
-  if (sessions.length) await openSession(sessions[0].id);
+  let lastId = '';
+  try{ lastId = localStorage.getItem('ai-session') || ''; }catch(e){}
+  if (lastId && sessions.some(s => s.id === lastId)) await openSession(lastId);
+  else if (sessions.length) await openSession(sessions[0].id);
   else await newSession();
   inputEl.focus();
 })();

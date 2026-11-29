@@ -66,6 +66,7 @@ COOLDOWN = {}
 COOLDOWN_REASON = {}
 COOLDOWN_SEC = 300
 LOCK = threading.Lock()
+SESS_LOCK = threading.Lock()
 
 # живой прогресс запроса: sessionID -> список событий
 ACTIVITY = {}
@@ -198,20 +199,48 @@ def sess_get(sid):
     p = sess_path(sid)
     if not p.exists():
         return None
-    return json.loads(p.read_text(encoding="utf-8"))
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    # запрос мог остаться "выполняющимся" после падения/перезапуска сервера
+    if d.get("running"):
+        started = (d.get("running") or {}).get("started", 0)
+        with LOCK:
+            alive = sid in ACTIVITY
+        if not alive or (started and time.time() - started > 600):
+            d.pop("running", None)
+    return d
 
 
 def sess_save(d):
+    """Атомарная запись: читатель не увидит наполовину записанный JSON."""
     SESSIONS_DIR.mkdir(exist_ok=True)
     d["updated"] = time.time()
-    sess_path(d["id"]).write_text(
-        json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    p = sess_path(d["id"])
+    raw = json.dumps(d, ensure_ascii=False, indent=1)
+    with SESS_LOCK:
+        tmp = p.with_name(p.name + ".tmp")
+        tmp.write_text(raw, encoding="utf-8")
+        os.replace(tmp, p)
 
 
 def sess_new(title="Новый чат"):
     sid = uuid.uuid4().hex[:12]
     d = {"id": sid, "title": title, "created": time.time(),
          "updated": time.time(), "messages": [], "folder": None}
+    sess_save(d)
+    return d
+
+
+def sess_add_user(sid, text):
+    """Сохраняем вопрос сразу, не дожидаясь ответа модели."""
+    d = sess_get(sid) if sid else None
+    if not d:
+        d = sess_new()
+    d["messages"].append({"role": "user", "content": text})
+    if d["title"] in ("Новый чат", "") and len(d["messages"]) == 1:
+        d["title"] = text[:48].replace("\n", " ")
     sess_save(d)
     return d
 
@@ -497,6 +526,16 @@ def ask(cfg, messages, only=None, system_override=None, activity=None):
     return {"ok": False, "text": "", "model": None, "ms": 0, "trace": trace}
 
 
+def failure_text(res):
+    """Текст ошибки, который сохраняем в историю, чтобы он не исчезал."""
+    tr = res.get("trace") or []
+    if tr and all("лимит" in (x.get("error") or "").lower() for x in tr):
+        return ("Бесплатный лимит моделей исчерпан. Дождитесь сброса "
+                "или добавьте ключ другого провайдера в config.json.")
+    lines = "\n".join(f"• {x.get('model')} — {x.get('error')}" for x in tr)
+    return "Ни одна модель не ответила." + ("\n\n" + lines if lines else "")
+
+
 def check_keys(cfg):
     results, seen = [], set()
     for step in cfg["chain"]:
@@ -618,7 +657,8 @@ class Handler(BaseHTTPRequestHandler):
                 sid = (q.get("sessionID") or [""])[0]
                 with LOCK:
                     items = list(ACTIVITY.get(sid, []))
-                self._json({"items": items})
+                d = sess_get(sid)
+                self._json({"items": items, "running": bool(d and d.get("running"))})
             elif p == "/api/sessions":
                 self._json({"sessions": sess_list()})
             elif re.fullmatch(r"/api/sessions/[0-9a-f]{6,32}", p):
@@ -641,6 +681,13 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if self.path == "/api/sessions":
                 self._json({"session": sess_new(data.get("title") or "Новый чат")})
+
+            elif self.path == "/api/message":
+                text = (data.get("message") or "").strip()
+                if not text:
+                    return self._json({"error": "пустое сообщение"}, 400)
+                d = sess_add_user(data.get("sessionID"), text)
+                self._json({"ok": True, "sessionID": d["id"], "session": d})
 
             elif self.path == "/api/chat":
                 self._json(self.handle_chat(data))
@@ -699,9 +746,15 @@ class Handler(BaseHTTPRequestHandler):
                     ACTIVITY.pop(sid0, None)
             ACTIVITY[sid] = activity
 
-        d["messages"].append({"role": "user", "content": text})
-        if d["title"] in ("Новый чат", "") and len(d["messages"]) == 1:
-            d["title"] = text[:48].replace("\n", " ")
+        # вопрос уже сохранён /api/message — не дублируем его в истории
+        if not data.get("saved"):
+            d["messages"].append({"role": "user", "content": text})
+            if d["title"] in ("Новый чат", "") and len(d["messages"]) == 1:
+                d["title"] = text[:48].replace("\n", " ")
+
+        # помечаем запрос выполняющимся: после обновления страницы его видно
+        d["running"] = {"started": time.time()}
+        sess_save(d)
 
         cfg = load_config()
         system = cfg["system"]
@@ -710,10 +763,22 @@ class Handler(BaseHTTPRequestHandler):
             system = (system + "\n\n" + folder["context"] +
                       "\n\nОтвечай с учётом этой папки, если вопрос про неё.")
 
-        res = ask(cfg, d["messages"], only, system_override=system, activity=activity)
-        if res["ok"]:
-            d["messages"].append({"role": "assistant", "content": res["text"]})
-        sess_save(d)
+        res = None
+        try:
+            res = ask(cfg, d["messages"], only, system_override=system, activity=activity)
+            if res["ok"]:
+                d["messages"].append({"role": "assistant", "content": res["text"]})
+            else:
+                d["messages"].append({
+                    "role": "assistant",
+                    "content": failure_text(res),
+                    "error": True,
+                })
+        finally:
+            d.pop("running", None)
+            if sess_path(sid).exists():
+                sess_save(d)
+
         note(activity, "done", "готово" if res["ok"] else "ответа нет")
         res["sessionID"] = sid
         res["title"] = d["title"]
