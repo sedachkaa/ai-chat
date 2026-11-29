@@ -3,6 +3,8 @@
 Чистый Python, без зависимостей.  Запуск: ярлык на рабочем столе или run.bat
 """
 
+import base64
+import binascii
 import json
 import os
 import re
@@ -20,6 +22,8 @@ ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = ROOT / "config.json"
 CONFIG_EXAMPLE = ROOT / "config.example.json"
 SESSIONS_DIR = ROOT / "sessions"
+ATTACH_DIR = ROOT / "sessions" / "attachments"
+MAX_UPLOAD = 25 * 1024 * 1024
 
 # файлы интерфейса, которые отдаём как есть
 STATIC_TYPES = {
@@ -77,10 +81,12 @@ CFG_LOCK = threading.Lock()
 ACTIVITY = {}
 
 
-def note(activity, kind, text):
+def note(activity, kind, text, extra=None):
     if activity is None:
         return
     item = {"kind": kind, "text": str(text)[:180], "t": time.time()}
+    if extra:
+        item.update(extra)
     activity.append(item)
     if len(activity) > 60:
         activity.pop(0)
@@ -364,6 +370,42 @@ def sess_add_user(sid, text):
     return d
 
 
+# --- загруженные файлы ---------------------------------------------------
+def save_uploads(sid, files):
+    if not isinstance(files, list):
+        raise ValueError("список файлов ожидался")
+    if not files:
+        return []
+    if len(files) > 12:
+        raise ValueError("можно приложить не больше 12 файлов за раз")
+
+    folder = ATTACH_DIR / sid
+    folder.mkdir(parents=True, exist_ok=True)
+    result, total = [], 0
+    for f in files:
+        if not isinstance(f, dict):
+            continue
+        name = Path(str(f.get("name") or "файл")).name[:120] or "файл"
+        data = str(f.get("data") or "")
+        if data.startswith("data:") and "," in data:
+            data = data.split(",", 1)[1]
+        try:
+            raw = base64.b64decode(data)
+        except (binascii.Error, ValueError):
+            raise ValueError("не удалось прочитать файл: " + name)
+        if len(raw) > MAX_UPLOAD:
+            raise ValueError("файл больше 25 МБ: " + name)
+        total += len(raw)
+        if total > 80 * 1024 * 1024:
+            raise ValueError("суммарно больше 80 МБ")
+        safe = re.sub(r"[^\w.\-() ]", "_", name)
+        path = folder / (uuid.uuid4().hex[:8] + "_" + safe)
+        path.write_bytes(raw)
+        result.append({"name": name, "path": str(path), "size": len(raw),
+                       "type": str(f.get("type") or "")})
+    return result
+
+
 # --- папка как контекст --------------------------------------------------
 def human(n):
     for unit in ("Б", "КБ", "МБ", "ГБ"):
@@ -450,11 +492,20 @@ def flatten(messages, system):
     for m in messages:
         role = "Пользователь" if m["role"] == "user" else "Ассистент"
         parts.append(f"{role}: {m['content']}")
+        files = m.get("attachments") or []
+        if files:
+            names = ", ".join(f.get("name", "?") for f in files)
+            paths = "; ".join(f.get("path", "") for f in files)
+            parts.append(
+                f"Приложено файлов к сообщению: {names}\n"
+                f"Пути на диске (доступны через инструменты): {paths}\n"
+                "Изображения также переданы как вложения — посмотри их, если модель поддерживает зрение."
+            )
     parts.append("Ассистент:")
     return "\n\n".join(parts)
 
 
-def call_opencode(cfg, model, messages, system=None, activity=None):
+def call_opencode(cfg, model, messages, system=None, activity=None, attachments=None):
     """Обычный путь opencode run — тот же, что у интерактивного чата.
 
     Экспериментальный /api/experimental/generate/text имеет отдельный лимит
@@ -463,6 +514,10 @@ def call_opencode(cfg, model, messages, system=None, activity=None):
     prompt = flatten(messages, cfg["system"] if system is None else system)
     args = ["opencode", "run", "--model", "opencode/" + model,
             "--format", "json", "--archived"]
+    for f in attachments or []:
+        p = f.get("path") if isinstance(f, dict) else str(f)
+        if p and Path(p).is_file():
+            args += ["--file", p]
     try:
         timeout = int(cfg.get("request_timeout", 120) or 120)
     except (TypeError, ValueError):
@@ -510,9 +565,36 @@ def call_opencode(cfg, model, messages, system=None, activity=None):
             tool = part.get("tool") or "инструмент"
             state = part.get("state") if isinstance(part.get("state"), dict) else {}
             inp = state.get("input") if isinstance(state.get("input"), dict) else {}
-            detail = (inp.get("path") or inp.get("pattern") or inp.get("command")
-                      or inp.get("url") or inp.get("query") or "")
-            note(activity, "tool", f"{tool}: {detail}" if detail else tool)
+            status = state.get("status") or ""
+            path = inp.get("path") or inp.get("file") or inp.get("filePath") or ""
+
+            if tool in ("write", "create", "new_file"):
+                content = str(inp.get("content") or "")
+                note(activity, "add", f"{path or 'файл'} · +{len(content.splitlines())} строк",
+                     {"path": path, "content": content[:400]})
+            elif tool in ("edit", "patch", "apply_patch", "replace"):
+                old = str(inp.get("oldString") or inp.get("old") or "")
+                new = str(inp.get("newString") or inp.get("new") or "")
+                note(activity, "edit",
+                     f"{path or 'файл'} · −{len(old.splitlines())} +{len(new.splitlines())}",
+                     {"path": path, "old": old[:300], "new": new[:300]})
+            elif tool in ("delete", "remove", "rm"):
+                note(activity, "delete", str(path or inp.get("command") or "")[:180],
+                     {"path": path})
+            elif tool in ("bash", "shell", "terminal"):
+                cmd = str(inp.get("command") or "")
+                kind = "delete" if re.search(r"\b(rm|del|remove)\b", cmd, re.I) else "shell"
+                note(activity, kind, cmd[:180], {"command": cmd[:400]})
+            elif tool in ("read", "grep", "glob", "list"):
+                detail = path or inp.get("pattern") or inp.get("query") or ""
+                note(activity, "read", f"{tool}: {detail}"[:180],
+                     {"path": str(detail)[:300]})
+            else:
+                detail = path or inp.get("url") or inp.get("query") or ""
+                note(activity, "tool", f"{tool}: {detail}" if detail else tool)
+
+            if status == "error":
+                note(activity, "fail", str(state.get("error") or "ошибка инструмента")[:120])
         elif typ == "text":
             txt = str(part.get("text") or "").strip()
             if txt:
@@ -600,14 +682,14 @@ def call_openai(cfg, provider, model, messages, max_tokens=None, system=None, ac
         raise Fail("непонятный формат ответа")
 
 
-def call_model(cfg, step, messages, system=None, activity=None):
+def call_model(cfg, step, messages, system=None, activity=None, attachments=None):
     if step["provider"] == "opencode":
-        return call_opencode(cfg, step["model"], messages, system, activity)
+        return call_opencode(cfg, step["model"], messages, system, activity, attachments)
     return call_openai(cfg, step["provider"], step["model"], messages,
                        system=system, activity=activity)
 
 
-def ask(cfg, messages, only=None, system_override=None, activity=None):
+def ask(cfg, messages, only=None, system_override=None, activity=None, attachments=None):
     steps = chain(cfg)
     if only:
         steps = [s for s in steps if s["id"] == only] or steps
@@ -625,12 +707,17 @@ def ask(cfg, messages, only=None, system_override=None, activity=None):
 
     steps = [s for s in steps if not s["cooling"]] or steps
     system = cfg["system"] if system_override is None else system_override
+    for f in attachments or []:
+        name = f.get("name") if isinstance(f, dict) else ""
+        if not name and isinstance(f, dict):
+            name = Path(f.get("path") or "").name
+        note(activity, "attach", "вложение: " + (name or "файл"))
     trace = []
     for step in steps:
         t0 = time.time()
         note(activity, "model", "пробую " + step["id"])
         try:
-            text = call_model(cfg, step, messages, system, activity)
+            text = call_model(cfg, step, messages, system, activity, attachments)
             ms = int((time.time() - t0) * 1000)
             with LOCK:
                 COOLDOWN.pop(step["id"], None)
@@ -849,6 +936,15 @@ class Handler(BaseHTTPRequestHandler):
                 d = sess_add_user(data.get("sessionID"), text)
                 self._json({"ok": True, "sessionID": d["id"], "session": d})
 
+            elif self.path == "/api/upload":
+                sid = data.get("sessionID")
+                d = sess_get(sid) if sid else None
+                if not d:
+                    d = sess_new()
+                    sid = d["id"]
+                files = save_uploads(sid, data.get("files") or [])
+                self._json({"ok": True, "sessionID": sid, "files": files})
+
             elif self.path == "/api/chat":
                 self._json(self.handle_chat(data))
 
@@ -899,6 +995,10 @@ class Handler(BaseHTTPRequestHandler):
             d = sess_new()
             sid = d["id"]
 
+        attachments = data.get("attachments") or []
+        if not isinstance(attachments, list):
+            attachments = []
+
         activity = []
         with LOCK:
             for sid0, old_items in list(ACTIVITY.items()):
@@ -908,9 +1008,15 @@ class Handler(BaseHTTPRequestHandler):
 
         # вопрос уже сохранён /api/message — не дублируем его в истории
         if not data.get("saved"):
-            d["messages"].append({"role": "user", "content": text})
+            d["messages"].append({"role": "user", "content": text,
+                                  "attachments": attachments})
             if d["title"] in ("Новый чат", "") and len(d["messages"]) == 1:
                 d["title"] = text[:48].replace("\n", " ")
+        elif attachments:
+            for m in reversed(d["messages"]):
+                if m.get("role") == "user":
+                    m["attachments"] = attachments
+                    break
 
         # помечаем запрос выполняющимся: после обновления страницы его видно
         d["running"] = {"started": time.time()}
@@ -925,7 +1031,8 @@ class Handler(BaseHTTPRequestHandler):
 
         res = None
         try:
-            res = ask(cfg, d["messages"], only, system_override=system, activity=activity)
+            res = ask(cfg, d["messages"], only, system_override=system,
+                      activity=activity, attachments=attachments)
             if res["ok"]:
                 d["messages"].append({"role": "assistant", "content": res["text"]})
             else:
@@ -935,11 +1042,12 @@ class Handler(BaseHTTPRequestHandler):
                     "error": True,
                 })
         finally:
+            note(activity, "done", "готово" if (res and res.get("ok")) else "ответа нет")
+            if d["messages"] and d["messages"][-1].get("role") == "assistant":
+                d["messages"][-1]["activity"] = list(activity)
             d.pop("running", None)
             if sess_path(sid).exists():
                 sess_save(d)
-
-        note(activity, "done", "готово" if res["ok"] else "ответа нет")
         res["sessionID"] = sid
         res["title"] = d["title"]
         res["messages"] = d["messages"]

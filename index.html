@@ -278,6 +278,47 @@ select:hover{border-color:var(--line-2)}
 /* ---------- ввод ---------- */
 footer{border-top:1px solid var(--line);background:var(--surface);padding:14px 24px 12px}
 .composer{max-width:760px;margin:0 auto;display:flex;gap:10px;align-items:flex-end}
+.attachbtn{
+  width:48px;min-height:48px;flex:0 0 48px;border-radius:var(--radius);
+  background:var(--surface-2);border:1px solid var(--line);
+  font-size:21px;color:var(--text-2);line-height:1;transition:.14s;
+}
+.attachbtn:hover{border-color:var(--accent);color:var(--accent)}
+.pending{max-width:760px;margin:0 auto 8px;display:flex;gap:7px;flex-wrap:wrap}
+.pending:empty{display:none}
+.chipfile{
+  display:inline-flex;align-items:center;gap:7px;padding:5px 9px;border-radius:99px;
+  background:var(--accent-soft);border:1px solid var(--accent-line);font-size:11px;color:var(--text);
+}
+.chipfile .x{cursor:pointer;color:var(--muted);font-size:13px;line-height:1}
+.chipfile .x:hover{color:var(--bad)}
+.attlist{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px;justify-content:flex-end}
+.msg.user .attlist{justify-content:flex-end}
+.msgatt{
+  font-size:11px;color:var(--accent);background:var(--accent-soft);
+  border:1px solid var(--accent-line);border-radius:8px;padding:2px 8px;
+}
+.act-code{
+  margin-top:4px;padding:6px 9px;border-radius:8px;background:var(--bg-2);
+  border:1px solid var(--line);font:11px/1.5 var(--mono);white-space:pre-wrap;
+  word-break:break-word;max-height:130px;overflow:auto;
+}
+.act-code .rm{color:var(--bad)}
+.act-code .add{color:var(--good)}
+.dropzone{
+  display:none;position:fixed;inset:0;z-index:80;pointer-events:none;
+  background:rgba(8,12,22,.82);backdrop-filter:blur(4px);
+  align-items:center;justify-content:center;
+}
+body.dragging .dropzone{display:flex}
+.dropcard{
+  width:min(560px,90vw);padding:40px 30px;text-align:center;
+  background:var(--surface);border:2px dashed var(--accent);
+  border-radius:22px;box-shadow:var(--shadow);
+}
+.dropcard .big{font-size:42px;line-height:1}
+.dropcard h2{margin:12px 0 6px;font-size:20px;letter-spacing:-.3px}
+.dropcard p{margin:0;color:var(--muted);font-size:13px}
 textarea{
   flex:1;resize:none;background:var(--bg-2);border:1px solid var(--line);
   border-radius:var(--radius);padding:13px 15px;max-height:220px;outline:none;
@@ -431,9 +472,12 @@ textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft
     <div id="log"><div class="thread" id="thread"></div></div>
 
     <footer>
+      <div class="pending" id="pending"></div>
       <div class="composer">
+        <button class="attachbtn" id="attachBtn" title="Прикрепить файлы или фото">＋</button>
         <textarea id="input" rows="1" placeholder="Напишите сообщение…  (Enter — отправить, Shift+Enter — новая строка)"></textarea>
         <button id="send"><span>Отправить</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>
+        <input type="file" id="fileInput" multiple hidden>
       </div>
       <div class="hint">
         <span id="status"><span class="dot"></span>готов</span>
@@ -442,6 +486,14 @@ textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft
       </div>
     </footer>
   </main>
+</div>
+
+<div class="dropzone" id="dropzone">
+  <div class="dropcard">
+    <div class="big">📎</div>
+    <h2>Отпустите файлы здесь</h2>
+    <p>Фото, документы и любые другие файлы будут приложены к следующему сообщению.</p>
+  </div>
 </div>
 
 <div class="overlay" id="browser">
@@ -500,6 +552,7 @@ function unpinMenu(){ app.classList.remove('menu-open'); }
 function closeMenu(){ clearTimeout(hideTimer); app.classList.remove('menu-open', 'menu-hover'); }
 
 let sessions = [], cur = null, busy = false, browsePath = '';
+let pendingFiles = [];   // {name, type, data} — данные DataURL для загрузки
 let watchTimer = 0, watching = false;
 
 function rememberSession(id){
@@ -625,7 +678,7 @@ async function newSession(){
 }
 
 /* ---------- сообщения ---------- */
-function bubble(role, text, meta, isErr){
+function bubble(role, text, meta, isErr, attachments){
   const wrap = document.createElement('div');
   wrap.className = 'msg ' + role;
 
@@ -642,6 +695,17 @@ function bubble(role, text, meta, isErr){
   b.className = 'bubble' + (isErr ? ' err' : (text === '…' ? ' thinking' : ''));
   b.textContent = text;
   wrap.appendChild(b);
+  if (attachments && attachments.length){
+    const al = document.createElement('div');
+    al.className = 'attlist';
+    attachments.forEach(f => {
+      const c = document.createElement('span');
+      c.className = 'msgatt';
+      c.textContent = ((f.type || '').startsWith('image') ? '🖼 ' : '📎 ') + (f.name || 'файл');
+      al.appendChild(c);
+    });
+    wrap.appendChild(al);
+  }
   if (meta) wrap.appendChild(meta);
 
   threadEl.appendChild(wrap);
@@ -649,8 +713,11 @@ function bubble(role, text, meta, isErr){
   return wrap;
 }
 
-const ACT_ICON = {thought:'💭', tool:'🔧', model:'→', answer:'✓', fail:'✕', done:'•'};
-const ACT_NAME = {thought:'мысль', tool:'действие', model:'модель', answer:'ответ', fail:'ошибка', done:'готово'};
+const ACT_ICON = {thought:'💭', tool:'🔧', model:'→', answer:'✓', fail:'✕', done:'•',
+  add:'＋', edit:'✎', delete:'−', shell:'⌘', read:'📄', attach:'📎'};
+const ACT_NAME = {thought:'мысль', tool:'действие', model:'модель', answer:'ответ',
+  fail:'ошибка', done:'готово', add:'создал файл', edit:'изменил файл',
+  delete:'удалил', shell:'команда', read:'прочитал', attach:'вложение'};
 const ACT_TOOL = {read:'чтение файла', shell:'команда', grep:'поиск по тексту', glob:'поиск файлов',
   webfetch:'интернет', websearch:'поиск в сети', edit:'запись файла', write:'запись файла',
   patch:'правка файла', task:'подзадача', question:'вопрос'};
@@ -670,9 +737,41 @@ function activityRows(items, max){
         text = (ACT_TOOL[name] || name) + text.slice(i);
       }
     }
-    const tx = document.createElement('span');
+    const wrap = document.createElement('div');
+    wrap.style.flex = '1';
+    const tx = document.createElement('div');
     tx.textContent = (ACT_NAME[x.kind] || x.kind || 'шаг') + ': ' + text;
-    row.append(ic, tx);
+    wrap.appendChild(tx);
+
+    if (x.kind === 'add' && x.content){
+      const code = document.createElement('div');
+      code.className = 'act-code add';
+      code.textContent = x.content.slice(0, 220);
+      wrap.appendChild(code);
+    } else if (x.kind === 'edit' && (x.old || x.new)){
+      const code = document.createElement('div');
+      code.className = 'act-code';
+      if (x.old){
+        const del = document.createElement('span');
+        del.className = 'rm';
+        del.textContent = '− ' + x.old.slice(0, 160) + '\n';
+        code.appendChild(del);
+      }
+      if (x.new){
+        const ins = document.createElement('span');
+        ins.className = 'add';
+        ins.textContent = '+ ' + x.new.slice(0, 160);
+        code.appendChild(ins);
+      }
+      wrap.appendChild(code);
+    } else if (x.kind === 'shell' && x.command && x.command !== x.text){
+      const code = document.createElement('div');
+      code.className = 'act-code';
+      code.textContent = x.command.slice(0, 220);
+      wrap.appendChild(code);
+    }
+
+    row.append(ic, wrap);
     box.appendChild(row);
   });
   return box;
@@ -737,12 +836,16 @@ async function watchSession(sid){
 function metaFor(res, activity){
   const m = document.createElement('div');
   m.className = 'msg-meta';
-  const tag = document.createElement('span');
-  tag.className = 'tag'; tag.textContent = res.model;
-  m.appendChild(tag);
-  const t = document.createElement('span');
-  t.textContent = (res.ms / 1000).toFixed(1) + ' с';
-  m.appendChild(t);
+  if (res.model){
+    const tag = document.createElement('span');
+    tag.className = 'tag'; tag.textContent = res.model;
+    m.appendChild(tag);
+  }
+  if (typeof res.ms === 'number' && res.ms > 0){
+    const t = document.createElement('span');
+    t.textContent = (res.ms / 1000).toFixed(1) + ' с';
+    m.appendChild(t);
+  }
   if (res.trace && res.trace.length){
     const d = document.createElement('details');
     d.className = 'trace';
@@ -791,7 +894,11 @@ function renderMessages(){
     threadEl.appendChild(e);
     return;
   }
-  cur.messages.forEach(m => bubble(m.role, m.content, null, m.error));
+  cur.messages.forEach(m => bubble(
+    m.role, m.content,
+    (m.activity || m.model || m.trace) ? metaFor(m, m.activity) : null,
+    m.error, m.attachments
+  ));
   logEl.scrollTop = logEl.scrollHeight;
 }
 
@@ -874,7 +981,8 @@ $('browser').addEventListener('click', e => { if (e.target === $('browser')) $('
 /* ---------- отправка ---------- */
 async function send(){
   const text = inputEl.value.trim();
-  if (!text || busy) return;
+  if ((!text && !pendingFiles.length) || busy) return;
+  const message = text || 'Посмотри приложенные файлы';
   stopWatch();
   if (!cur) await newSession();
   rememberSession(cur.id);
@@ -883,9 +991,32 @@ async function send(){
   inputEl.value = ''; inputEl.style.height = 'auto';
   if (threadEl.querySelector('.empty')) threadEl.innerHTML = '';
 
+  // сначала загружаем файлы на сервер — модель получит реальные пути
+  let attachments = [];
+  if (pendingFiles.length){
+    setStatus('загружаю файлы…', true);
+    try{
+      const up = await api('/api/upload', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ sessionID: cur.id, files: pendingFiles })
+      });
+      cur.id = up.sessionID;
+      rememberSession(cur.id);
+      attachments = up.files || [];
+      pendingFiles = [];
+      renderPending();
+    }catch(e){
+      alert('Не удалось загрузить файлы: ' + e.message);
+      setStatus('ошибка загрузки', false);
+      busy = false; sendEl.disabled = false;
+      inputEl.focus();
+      return;
+    }
+  }
+
   cur.messages = cur.messages || [];
-  cur.messages.push({ role:'user', content:text });
-  bubble('user', text);
+  cur.messages.push({ role:'user', content:message, attachments:attachments });
+  bubble('user', message, null, false, attachments);
 
   // сохраняем вопрос сразу, до долгого запроса к модели
   let saved = false;
@@ -893,7 +1024,7 @@ async function send(){
   try{
     const s = await api('/api/message', {
       method:'POST', headers:{'Content-Type':'application/json'}, keepalive:true,
-      body: JSON.stringify({ sessionID: cur.id, message: text })
+      body: JSON.stringify({ sessionID: cur.id, message: message })
     });
     if (s.sessionID){
       cur.id = s.sessionID;
@@ -917,7 +1048,8 @@ async function send(){
   try{
     const res = await api('/api/chat', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ sessionID: cur.id, message: text, model: modelEl.value || null, saved: saved })
+      body: JSON.stringify({ sessionID: cur.id, message: message, model: modelEl.value || null,
+                             saved: saved, attachments: attachments })
     });
     clearInterval(poll);
     ph.remove();
@@ -1272,6 +1404,79 @@ $('settings').addEventListener('click', e => {
   });
   window.addEventListener('resize', closeMenu);
 })();
+
+/* ---------- вложения ---------- */
+function renderPending(){
+  const box = $('pending');
+  box.innerHTML = '';
+  pendingFiles.forEach((f, i) => {
+    const chip = document.createElement('span');
+    chip.className = 'chipfile';
+    const label = document.createElement('span');
+    label.textContent = ((f.type || '').startsWith('image') ? '🖼 ' : '📎 ') + f.name;
+    const x = document.createElement('span');
+    x.className = 'x'; x.textContent = '✕';
+    x.title = 'Убрать';
+    x.addEventListener('click', () => { pendingFiles.splice(i, 1); renderPending(); });
+    chip.append(label, x);
+    box.appendChild(chip);
+  });
+}
+
+$('attachBtn').addEventListener('click', () => $('fileInput').click());
+async function addFiles(list){
+  const files = Array.from(list || []);
+  for (const f of files){
+    if (pendingFiles.length >= 12){ alert('Не больше 12 файлов за раз'); break; }
+    try{
+      const data = await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(r.result);
+        r.onerror = reject;
+        r.readAsDataURL(f);
+      });
+      pendingFiles.push({ name: f.name, type: f.type || '', data: data });
+    }catch(err){ alert('Не удалось прочитать ' + f.name); }
+  }
+  renderPending();
+  inputEl.focus();
+}
+
+$('fileInput').addEventListener('change', async e => {
+  await addFiles(e.target.files);
+  e.target.value = '';
+});
+
+/* перетаскивание файлов в окно чата */
+let dragDepth = 0;
+function dragHasFiles(e){
+  return Array.from((e.dataTransfer && e.dataTransfer.types) || []).indexOf('Files') >= 0;
+}
+document.addEventListener('dragenter', e => {
+  if (!dragHasFiles(e)) return;
+  e.preventDefault();
+  dragDepth++;
+  document.body.classList.add('dragging');
+});
+document.addEventListener('dragover', e => {
+  if (!dragHasFiles(e)) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+});
+document.addEventListener('dragleave', e => {
+  if (!dragHasFiles(e)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) document.body.classList.remove('dragging');
+});
+document.addEventListener('drop', e => {
+  if (!dragHasFiles(e)) return;
+  e.preventDefault();
+  dragDepth = 0;
+  document.body.classList.remove('dragging');
+  if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length){
+    addFiles(e.dataTransfer.files);
+  }
+});
 
 $('newChat').addEventListener('click', newSession);
 sendEl.addEventListener('click', send);
