@@ -1,6 +1,8 @@
 {
   "port": 8765,
   "app_window": true,
+  "setup_complete": false,
+  "open_settings_on_start": true,
   "system": "Ты дружелюбный ассистент. Отвечай по-русски, если пользователь пишет по-русски. Отвечай кратко и по делу.",
 
   "keys": {

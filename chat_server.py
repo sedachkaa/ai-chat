@@ -62,11 +62,16 @@ PROVIDERS = {
     },
 }
 
+KEY_FIELDS = (
+    "github", "mistral", "cloudflare", "cloudflare_account", "deepseek", "yandex"
+)
+
 COOLDOWN = {}
 COOLDOWN_REASON = {}
 COOLDOWN_SEC = 300
 LOCK = threading.Lock()
 SESS_LOCK = threading.Lock()
+CFG_LOCK = threading.Lock()
 
 # живой прогресс запроса: sessionID -> список событий
 ACTIVITY = {}
@@ -124,6 +129,108 @@ def load_config():
     cfg.setdefault("system", "")
     cfg.setdefault("port", 8765)
     cfg.setdefault("app_window", True)
+    cfg.setdefault("setup_complete", False)
+    cfg.setdefault("open_settings_on_start", True)
+    return cfg
+
+
+def provider_info():
+    """Описание провайдеров для экрана настроек."""
+    out = [{"id": "opencode", "note": "бесплатные модели через opencode CLI",
+            "fields": []}]
+    for pid, p in PROVIDERS.items():
+        fields = ["token"]
+        if "{account}" in p["base"]:
+            fields.append("account")
+        out.append({"id": pid, "note": p["note"], "fields": fields,
+                    "env": p.get("env", "")})
+    return out
+
+
+def public_config(cfg=None):
+    """Настройки для локального интерфейса (сервер слушает только 127.0.0.1)."""
+    cfg = cfg if cfg is not None else load_config()
+    keys = cfg.get("keys") or {}
+    return {
+        "port": int(cfg.get("port", 8765)),
+        "app_window": bool(cfg.get("app_window", True)),
+        "system": cfg.get("system", ""),
+        "keys": {k: str(keys.get(k) or "") for k in KEY_FIELDS},
+        "chain": [
+            {"provider": str(s.get("provider", "")), "model": str(s.get("model", ""))}
+            for s in cfg.get("chain", []) if isinstance(s, dict)
+        ],
+        "setup_complete": bool(cfg.get("setup_complete", False)),
+        "open_settings_on_start": bool(cfg.get("open_settings_on_start", True)),
+    }
+
+
+def save_config(cfg):
+    """Атомарная запись настроек, чтобы интерфейс не прочитал полфайла."""
+    raw = json.dumps(cfg, ensure_ascii=False, indent=2) + "\n"
+    with CFG_LOCK:
+        tmp = CONFIG_PATH.with_name(CONFIG_PATH.name + ".tmp")
+        tmp.write_text(raw, encoding="utf-8")
+        os.replace(tmp, CONFIG_PATH)
+
+
+def normalize_config(data, current):
+    """Проверяем и объединяем настройки, пришедшие из интерфейса."""
+    if not isinstance(data, dict):
+        raise ValueError("ожидался объект настроек")
+
+    cfg = dict(current)
+
+    try:
+        port = int(data.get("port", cfg.get("port", 8765)))
+    except (TypeError, ValueError):
+        raise ValueError("порт должен быть числом")
+    if not 1024 <= port <= 65535:
+        raise ValueError("порт должен быть в диапазоне 1024–65535")
+    cfg["port"] = port
+
+    for flag in ("app_window", "open_settings_on_start"):
+        if flag in data:
+            cfg[flag] = bool(data[flag])
+    # раз настройки сохранены — мастер первого запуска больше не нужен
+    cfg["setup_complete"] = True
+
+    if "system" in data:
+        system = data["system"]
+        if not isinstance(system, str):
+            raise ValueError("системный промпт должен быть текстом")
+        cfg["system"] = system[:20000]
+
+    if "keys" in data:
+        keys = data["keys"]
+        if not isinstance(keys, dict):
+            raise ValueError("ключи должны быть объектом")
+        cfg["keys"] = dict(cfg.get("keys") or {})
+        for field in KEY_FIELDS:
+            if field in keys:
+                val = keys[field]
+                if not isinstance(val, str):
+                    raise ValueError("ключ «" + field + "» должен быть текстом")
+                cfg["keys"][field] = val.strip()[:1000]
+
+    if "chain" in data:
+        chain_in = data["chain"]
+        if not isinstance(chain_in, list):
+            raise ValueError("цепочка моделей должна быть списком")
+        allowed = {"opencode"} | set(PROVIDERS)
+        steps = []
+        for step in chain_in:
+            if not isinstance(step, dict):
+                raise ValueError("неверная запись модели")
+            pid = str(step.get("provider", "")).strip()
+            model = str(step.get("model", "")).strip()
+            if pid not in allowed:
+                raise ValueError("неизвестный провайдер: " + (pid or "—"))
+            if not model or len(model) > 200:
+                raise ValueError("неверная модель у провайдера " + pid)
+            steps.append({"provider": pid, "model": model})
+        cfg["chain"] = steps[:50]
+
     return cfg
 
 
@@ -649,6 +756,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(404, "not found", "text/plain; charset=utf-8")
             elif p == "/api/ping":
                 self._json({"ok": True})
+            elif p == "/api/config":
+                self._json({"config": public_config(), "providers": provider_info()})
             elif p == "/api/models":
                 self._json({"models": chain(load_config())})
             elif p == "/api/check":
@@ -681,6 +790,30 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if self.path == "/api/sessions":
                 self._json({"session": sess_new(data.get("title") or "Новый чат")})
+
+            elif self.path == "/api/config":
+                current = load_config()
+                cfg = normalize_config(data, current)
+                restart = (cfg["port"] != current.get("port")
+                           or cfg["app_window"] != current.get("app_window"))
+                save_config(cfg)
+                with LOCK:
+                    COOLDOWN.clear()
+                    COOLDOWN_REASON.clear()
+                self._json({"ok": True, "config": public_config(cfg),
+                            "providers": provider_info(), "restart_needed": restart})
+
+            elif self.path == "/api/config/reset":
+                if CONFIG_EXAMPLE.exists():
+                    cfg = json.loads(CONFIG_EXAMPLE.read_text(encoding="utf-8"))
+                else:
+                    cfg = load_config()
+                save_config(cfg)
+                with LOCK:
+                    COOLDOWN.clear()
+                    COOLDOWN_REASON.clear()
+                self._json({"ok": True, "config": public_config(cfg),
+                            "providers": provider_info(), "restart_needed": True})
 
             elif self.path == "/api/message":
                 text = (data.get("message") or "").strip()

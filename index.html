@@ -332,6 +332,41 @@ textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft
 .st.no{background:var(--warn-bg);color:var(--warn)}
 .st.err{background:var(--bad-bg);color:var(--bad)}
 
+/* ---------- настройки ---------- */
+.card.wide{width:min(780px,100%)}
+.tabs{display:flex;gap:4px;padding:0 22px;border-bottom:1px solid var(--line);flex:0 0 auto}
+.tab{padding:11px 14px;border:0;border-bottom:2px solid transparent;background:none;color:var(--muted);font-size:12px;font-weight:650}
+.tab:hover{color:var(--text)}
+.tab.active{color:var(--accent);border-bottom-color:var(--accent)}
+.field{margin-bottom:15px}
+.field>label{display:block;font-size:10px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:1px;margin-bottom:6px}
+.field input,.field select,.field textarea{
+  width:100%;background:var(--bg-2);border:1px solid var(--line);border-radius:10px;
+  padding:10px 12px;outline:none;font-size:13px;
+}
+.field input:focus,.field select:focus,.field textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.field textarea{min-height:100px;resize:vertical;line-height:1.55}
+.field input[type=number]{max-width:160px}
+.hintline{font-size:11px;color:var(--muted);margin-top:5px;line-height:1.5}
+.checkline{display:flex;align-items:flex-start;gap:9px;font-size:12px;color:var(--text-2);margin:9px 0;padding:9px 11px;background:var(--surface-2);border:1px solid var(--line);border-radius:10px;cursor:pointer}
+.checkline input{margin-top:3px;accent-color:var(--accent)}
+.checkline b{display:block;color:var(--text);font-size:12px;font-weight:650}
+.pwd-row{display:flex;gap:8px;align-items:center}
+.pwd-row input{flex:1}
+.pwd-row button{flex:0 0 auto;padding:9px 11px;border:1px solid var(--line);background:var(--surface-2);border-radius:9px;font-size:11px;color:var(--text-2)}
+.pwd-row button:hover{border-color:var(--accent-line);color:var(--accent)}
+.sechead{display:flex;justify-content:space-between;align-items:center;margin:18px 0 9px}
+.sechead button{padding:6px 11px;border-radius:9px;border:1px solid var(--line);background:var(--surface-2);font-size:11px;color:var(--text-2)}
+.sechead button:hover{border-color:var(--accent-line);color:var(--accent)}
+.chain-row{display:grid;grid-template-columns:120px 1fr 28px 28px 28px;gap:8px;margin-bottom:8px}
+.chain-row input,.chain-row select{width:100%;background:var(--bg-2);border:1px solid var(--line);border-radius:9px;padding:8px 10px;font-size:12px;outline:none}
+.chain-row input:focus,.chain-row select:focus{border-color:var(--accent)}
+.chain-row button{border:1px solid var(--line);background:var(--surface-2);border-radius:8px;color:var(--text-2);font-size:12px;padding:0}
+.chain-row button:hover{border-color:var(--accent-line);color:var(--accent)}
+.chain-row .rm:hover{color:var(--bad);border-color:var(--bad)}
+.restart-note{margin-top:12px;padding:9px 11px;border-radius:9px;background:var(--warn-bg);color:var(--warn);font-size:11px}
+.formerr{margin-top:12px;font-size:12px;color:var(--bad)}
+
 @media(max-width:900px){
   header{padding:0 14px}
   #log{padding:24px 16px}
@@ -351,6 +386,9 @@ textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft
   #send{padding:0 14px}
   .folderbar{padding:8px 14px}
   .brand-tag{display:none}
+  #settingsBtn{display:none}
+  .chain-row{grid-template-columns:90px 1fr 26px 26px 26px;gap:5px}
+  .chain-row input,.chain-row select{padding:7px;font-size:11px}
 }
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
@@ -366,7 +404,10 @@ textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft
     <div class="side-head"><span class="side-label">Разговоры</span><span class="count" id="count">0</span></div>
     <button id="newChat">＋ Новый чат</button>
     <div class="list" id="list"></div>
-    <div class="side-foot"><button class="ghost" id="check">🔑 Проверить ключи</button></div>
+    <div class="side-foot">
+      <button class="ghost" id="settingsOpen" style="margin-bottom:7px">⚙ Настройки</button>
+      <button class="ghost" id="check">🔑 Проверить ключи</button>
+    </div>
   </aside>
 
   <main>
@@ -376,6 +417,7 @@ textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft
       <div class="spacer"></div>
       <button class="chipbtn" id="folderBtn">Папка</button>
       <select id="model" aria-label="Модель"><option value="">Авто (по цепочке)</option></select>
+      <button class="iconbtn" id="settingsBtn" title="Настройки" aria-label="Настройки">⚙</button>
       <button class="iconbtn" id="themeBtn" title="Сменить тему" aria-label="Сменить тему" style="display:inline-flex">☀</button>
       <button class="iconbtn" id="installBtn" title="Установить как приложение" aria-label="Установить как приложение" style="display:none">⤓</button>
     </header>
@@ -412,9 +454,26 @@ textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft
 
 <div class="overlay" id="panel">
   <div class="card">
-    <div class="card-h"><h2>Провайдеры</h2><p>Ключи задаются в config.json. Модели OpenCode проверяются при первом сообщении.</p></div>
+    <div class="card-h"><h2>Провайдеры</h2><p>Ключи задаются в окне «Настройки». Модели OpenCode проверяются при первом сообщении.</p></div>
     <div class="card-b" id="rows"><p style="color:var(--muted);font-size:12px">Проверяю…</p></div>
     <div class="card-f"><button id="closePanel">Закрыть</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="settings">
+  <div class="card wide">
+    <div class="card-h"><h2 id="setTitle">Настройки</h2><p id="setSub">Порт, окно, промпт, ключи и цепочка моделей.</p></div>
+    <div class="tabs" id="setTabs">
+      <button class="tab active" data-tab="general">Общие</button>
+      <button class="tab" data-tab="keys">Ключи</button>
+      <button class="tab" data-tab="chain">Модели</button>
+    </div>
+    <div class="card-b" id="setBody"></div>
+    <div class="card-f">
+      <button id="setReset">Сбросить</button>
+      <button id="setCancel">Закрыть</button>
+      <button class="primary" id="setSave">Сохранить</button>
+    </div>
   </div>
 </div>
 
@@ -898,43 +957,293 @@ async function send(){
 }
 
 /* ---------- ключи ---------- */
+function renderKeyResults(results, box){
+  box.innerHTML = '';
+  results.forEach(x => {
+    const row = document.createElement('div'); row.className = 'row';
+    const name = document.createElement('div'); name.className = 'name'; name.textContent = x.provider;
+    row.appendChild(name);
+    const info = document.createElement('div'); info.className = 'info';
+    const st = document.createElement('span');
+    st.className = 'st ' + (x.status === 'работает' ? 'ok' : x.status === 'нет ключа' ? 'no' : 'err');
+    st.textContent = x.status + (x.ms ? ' · ' + (x.ms/1000).toFixed(1) + ' с' : '');
+    info.appendChild(st);
+    const dsc = document.createElement('div');
+    dsc.style.marginTop = '4px'; dsc.textContent = x.error || x.note || '';
+    info.appendChild(dsc);
+    row.appendChild(info);
+    box.appendChild(row);
+  });
+}
+
 $('check').addEventListener('click', async () => {
   $('panel').classList.add('open');
   $('rows').innerHTML = '<p style="color:var(--muted);font-size:12px">Проверяю, до минуты…</p>';
   try{
     const d = await api('/api/check');
-    $('rows').innerHTML = '';
-    d.results.forEach(x => {
-      const row = document.createElement('div'); row.className = 'row';
-      const name = document.createElement('div'); name.className = 'name'; name.textContent = x.provider;
-      row.appendChild(name);
-      const info = document.createElement('div'); info.className = 'info';
-      const st = document.createElement('span');
-      st.className = 'st ' + (x.status === 'работает' ? 'ok' : x.status === 'нет ключа' ? 'no' : 'err');
-      st.textContent = x.status + (x.ms ? ' · ' + (x.ms/1000).toFixed(1) + ' с' : '');
-      info.appendChild(st);
-      const dsc = document.createElement('div');
-      dsc.style.marginTop = '4px'; dsc.textContent = x.error || x.note || '';
-      info.appendChild(dsc);
-      row.appendChild(info);
-      $('rows').appendChild(row);
-    });
+    renderKeyResults(d.results, $('rows'));
   }catch(e){ $('rows').innerHTML = '<p style="color:var(--bad);font-size:12px">' + e.message + '</p>'; }
 });
 $('closePanel').addEventListener('click', () => $('panel').classList.remove('open'));
 $('panel').addEventListener('click', e => { if (e.target === $('panel')) $('panel').classList.remove('open'); });
 
+/* ---------- настройки приложения ---------- */
+let appCfg = null, settingsProviders = [], settingsDraft = null;
+
+function applyTheme(t){
+  document.documentElement.dataset.theme = t;
+  const btn = $('themeBtn');
+  btn.textContent = t === 'dark' ? '☀' : '☾';
+  btn.title = t === 'dark' ? 'Светлая тема' : 'Тёмная тема';
+  try{ localStorage.setItem('ai-theme', t); }catch(e){}
+}
+
+function mkField(label, el, hint){
+  const wrap = document.createElement('div');
+  wrap.className = 'field';
+  const l = document.createElement('label'); l.textContent = label;
+  wrap.append(l, el);
+  if (hint){
+    const h = document.createElement('div');
+    h.className = 'hintline'; h.textContent = hint;
+    wrap.appendChild(h);
+  }
+  return wrap;
+}
+
+function boundInput(type, value, bind, placeholder){
+  const el = document.createElement('input');
+  el.type = type; el.value = value == null ? '' : value; el.dataset.bind = bind;
+  if (placeholder) el.placeholder = placeholder;
+  el.addEventListener('input', () => {
+    const parts = bind.split('.');
+    let obj = settingsDraft;
+    for (let i = 0; i < parts.length - 1; i++) obj = obj[parts[i]];
+    obj[parts[parts.length - 1]] = el.type === 'number'
+      ? (el.value === '' ? '' : Number(el.value)) : el.value;
+  });
+  return el;
+}
+
+function boundCheck(title, checked, bind, sub){
+  const l = document.createElement('label');
+  l.className = 'checkline';
+  const cb = document.createElement('input');
+  cb.type = 'checkbox'; cb.checked = !!checked;
+  cb.addEventListener('change', () => { settingsDraft[bind] = cb.checked; });
+  const txt = document.createElement('div');
+  const b = document.createElement('b'); b.textContent = title;
+  txt.appendChild(b);
+  if (sub){ const s = document.createElement('span'); s.textContent = sub; txt.appendChild(s); }
+  l.append(cb, txt);
+  return l;
+}
+
+function renderGeneral(){
+  const box = $('setBody');
+  box.innerHTML = '';
+  box.appendChild(mkField('Порт локального сервера',
+    boundInput('number', settingsDraft.port, 'port'),
+    'Адрес приложения: http://127.0.0.1:' + settingsDraft.port + '/'));
+  box.appendChild(boundCheck('Открывать отдельным окном', settingsDraft.app_window, 'app_window',
+    'Edge/Chrome без адресной строки; если выключить — обычный браузер.'));
+  box.appendChild(boundCheck('Открывать настройки при запуске', settingsDraft.open_settings_on_start, 'open_settings_on_start',
+    'Если включено — это окно появляется при каждом запуске.'));
+  const sys = document.createElement('textarea');
+  sys.value = settingsDraft.system || '';
+  sys.placeholder = 'Инструкция, которая добавляется к каждому вопросу…';
+  sys.addEventListener('input', () => { settingsDraft.system = sys.value; });
+  box.appendChild(mkField('Системный промпт', sys, 'Общая инструкция для всех моделей в цепочке.'));
+  const theme = document.createElement('select');
+  [['dark','Тёмная'],['light','Светлая']].forEach(([v,t]) => {
+    const o = document.createElement('option'); o.value = v; o.textContent = t; theme.appendChild(o);
+  });
+  theme.value = document.documentElement.dataset.theme || 'dark';
+  theme.addEventListener('change', () => applyTheme(theme.value));
+  box.appendChild(mkField('Тема оформления', theme));
+  const note = document.createElement('div');
+  note.className = 'restart-note';
+  note.textContent = 'После изменения порта или режима окна перезапустите приложение: run.bat или ярлык на рабочем столе.';
+  box.appendChild(note);
+}
+
+function renderKeys(){
+  const box = $('setBody');
+  box.innerHTML = '';
+  const intro = document.createElement('p');
+  intro.className = 'hintline'; intro.style.margin = '0 0 14px';
+  intro.textContent = 'Ключи хранятся только в config.json на этом компьютере. Провайдер без ключа пропускается.';
+  box.appendChild(intro);
+  settingsProviders.filter(p => p.id !== 'opencode').forEach(p => {
+    const wrap = document.createElement('div'); wrap.className = 'field';
+    const lab = document.createElement('label'); lab.textContent = p.id;
+    wrap.appendChild(lab);
+    const row = document.createElement('div'); row.className = 'pwd-row';
+    const inp = boundInput('password', settingsDraft.keys[p.id], 'keys.' + p.id,
+      p.fields.includes('account') ? 'API token' : 'API key');
+    const eye = document.createElement('button');
+    eye.type = 'button'; eye.textContent = 'показать';
+    eye.addEventListener('click', () => {
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      eye.textContent = show ? 'скрыть' : 'показать';
+    });
+    row.append(inp, eye); wrap.appendChild(row);
+    const hint = document.createElement('div');
+    hint.className = 'hintline';
+    hint.textContent = p.note + (p.env ? ' · или переменная ' + p.env : '');
+    wrap.appendChild(hint);
+    box.appendChild(wrap);
+    if (p.fields.includes('account')){
+      box.appendChild(mkField('Cloudflare Account ID',
+        boundInput('password', settingsDraft.keys.cloudflare_account, 'keys.cloudflare_account', 'Account ID'),
+        'Нужен вместе с токеном Workers AI.'));
+    }
+  });
+  const checkBtn = document.createElement('button');
+  checkBtn.className = 'ghost'; checkBtn.textContent = '🔑 Проверить ключи';
+  checkBtn.style.marginTop = '4px';
+  const results = document.createElement('div');
+  checkBtn.addEventListener('click', async () => {
+    checkBtn.disabled = true; checkBtn.textContent = 'Проверяю, до минуты…';
+    try{ renderKeyResults((await api('/api/check')).results, results); }
+    catch(e){ results.innerHTML = '<p style="color:var(--bad);font-size:12px">' + e.message + '</p>'; }
+    checkBtn.disabled = false; checkBtn.textContent = '🔑 Проверить ключи';
+  });
+  box.append(checkBtn, results);
+}
+
+function chainRow(step, i){
+  const row = document.createElement('div'); row.className = 'chain-row';
+  const sel = document.createElement('select');
+  settingsProviders.forEach(p => {
+    const o = document.createElement('option'); o.value = p.id; o.textContent = p.id;
+    sel.appendChild(o);
+  });
+  sel.value = step.provider;
+  sel.addEventListener('change', () => { step.provider = sel.value; });
+  const inp = document.createElement('input');
+  inp.type = 'text'; inp.value = step.model; inp.placeholder = 'название модели';
+  inp.addEventListener('input', () => { step.model = inp.value; });
+  const up = document.createElement('button'); up.textContent = '↑'; up.title = 'Выше';
+  up.disabled = i === 0;
+  up.addEventListener('click', () => {
+    if (i === 0) return;
+    const [x] = settingsDraft.chain.splice(i, 1);
+    settingsDraft.chain.splice(i - 1, 0, x);
+    renderChain();
+  });
+  const down = document.createElement('button'); down.textContent = '↓'; down.title = 'Ниже';
+  down.disabled = i === settingsDraft.chain.length - 1;
+  down.addEventListener('click', () => {
+    if (i >= settingsDraft.chain.length - 1) return;
+    const [x] = settingsDraft.chain.splice(i, 1);
+    settingsDraft.chain.splice(i + 1, 0, x);
+    renderChain();
+  });
+  const rm = document.createElement('button'); rm.className = 'rm'; rm.textContent = '✕'; rm.title = 'Убрать';
+  rm.addEventListener('click', () => { settingsDraft.chain.splice(i, 1); renderChain(); });
+  row.append(sel, inp, up, down, rm);
+  return row;
+}
+
+function renderChain(){
+  const box = $('setBody');
+  box.innerHTML = '';
+  const hint = document.createElement('p');
+  hint.className = 'hintline'; hint.style.margin = '0 0 12px';
+  hint.textContent = 'Запрос идёт по списку сверху вниз: если модель недоступна, пробуется следующая. Провайдеры без ключа пропускаются.';
+  box.appendChild(hint);
+  const rows = document.createElement('div');
+  settingsDraft.chain.forEach((step, i) => rows.appendChild(chainRow(step, i)));
+  box.appendChild(rows);
+  if (!settingsDraft.chain.length){
+    const e = document.createElement('div'); e.className = 'empty-list';
+    e.textContent = 'Список пуст — добавьте хотя бы одну модель.';
+    box.appendChild(e);
+  }
+  const head = document.createElement('div'); head.className = 'sechead';
+  const add = document.createElement('button'); add.textContent = '＋ Добавить модель';
+  add.addEventListener('click', () => {
+    settingsDraft.chain.push({ provider: 'opencode', model: '' });
+    renderChain();
+    const inputs = $('setBody').querySelectorAll('.chain-row input');
+    if (inputs.length) inputs[inputs.length - 1].focus();
+  });
+  head.appendChild(add); box.appendChild(head);
+}
+
+const SET_TABS = { general: renderGeneral, keys: renderKeys, chain: renderChain };
+
+function showSettingsTab(name){
+  document.querySelectorAll('#setTabs .tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  (SET_TABS[name] || renderGeneral)();
+}
+
+async function openSettings(welcome){
+  if (!appCfg){
+    try{
+      const d = await api('/api/config');
+      appCfg = d.config; settingsProviders = d.providers || [];
+    }catch(e){ alert('Не удалось загрузить настройки: ' + e.message); return; }
+  }
+  settingsDraft = JSON.parse(JSON.stringify(appCfg));
+  $('setTitle').textContent = welcome ? 'Настройте приложение' : 'Настройки';
+  $('setSub').textContent = welcome
+    ? 'Всё можно изменить позже — кнопка «Настройки» в шапке и в меню.'
+    : 'Порт, окно, промпт, ключи и цепочка моделей.';
+  showSettingsTab('general');
+  $('settings').classList.add('open');
+}
+
+async function saveSettings(){
+  try{
+    const d = await api('/api/config', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(settingsDraft)
+    });
+    appCfg = d.config;
+    $('settings').classList.remove('open');
+    await reloadModels();
+    if (d.restart_needed){
+      setStatus('нужен перезапуск', false);
+      $('hint').textContent = 'перезапустите приложение';
+    }else{
+      setStatus('настройки сохранены', false);
+    }
+  }catch(e){
+    let err = $('setBody').querySelector('.formerr');
+    if (!err){ err = document.createElement('div'); err.className = 'formerr'; $('setBody').appendChild(err); }
+    err.textContent = 'Не сохранено: ' + e.message;
+  }
+}
+
+document.querySelectorAll('#setTabs .tab').forEach(b => {
+  b.addEventListener('click', () => showSettingsTab(b.dataset.tab));
+});
+$('settingsBtn').addEventListener('click', () => openSettings(false));
+$('settingsOpen').addEventListener('click', () => { closeMenu(); openSettings(false); });
+$('setCancel').addEventListener('click', () => $('settings').classList.remove('open'));
+$('setSave').addEventListener('click', saveSettings);
+$('setReset').addEventListener('click', async () => {
+  if (!confirm('Сбросить настройки к шаблону? Ключи и цепочка моделей будут заменены.')) return;
+  try{
+    const d = await api('/api/config/reset', { method: 'POST' });
+    appCfg = d.config; settingsDraft = JSON.parse(JSON.stringify(appCfg));
+    showSettingsTab('general');
+    setStatus('настройки сброшены', false);
+  }catch(e){ alert('Не удалось сбросить: ' + e.message); }
+});
+$('settings').addEventListener('click', e => {
+  if (e.target === $('settings')) $('settings').classList.remove('open');
+});
+
 /* ---------- мелкие UX-детали ---------- */
 (function(){
-  const root = document.documentElement, themeBtn = $('themeBtn');
-  function setTheme(t){
-    root.dataset.theme = t;
-    themeBtn.textContent = t === 'dark' ? '☀' : '☾';
-    themeBtn.title = t === 'dark' ? 'Светлая тема' : 'Тёмная тема';
-    try{ localStorage.setItem('ai-theme', t); }catch(e){}
-  }
-  setTheme(root.dataset.theme === 'dark' ? 'dark' : 'light');
-  themeBtn.addEventListener('click', () => setTheme(root.dataset.theme === 'dark' ? 'light' : 'dark'));
+  const themeBtn = $('themeBtn');
+  applyTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+  themeBtn.addEventListener('click', () =>
+    applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
 
   $('menuBtn').addEventListener('click', () => {
     if (app.classList.contains('menu-open')) closeMenu();
@@ -974,14 +1283,16 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape'){
     $('browser').classList.remove('open');
     $('panel').classList.remove('open');
+    $('settings').classList.remove('open');
     document.querySelector('.app').classList.remove('menu-open');
   }
 });
 
 /* ---------- запуск ---------- */
-(async () => {
+async function reloadModels(){
   try{
     const m = await api('/api/models');
+    modelEl.innerHTML = '<option value="">Авто (по цепочке)</option>';
     m.models.forEach(x => {
       const o = document.createElement('option');
       o.value = x.id; o.textContent = x.id;
@@ -989,6 +1300,10 @@ document.addEventListener('keydown', e => {
     });
     $('hint').textContent = 'моделей: ' + m.models.length;
   }catch(e){ $('hint').textContent = 'нет списка моделей'; }
+}
+
+(async () => {
+  await reloadModels();
   await loadSessions();
   let lastId = '';
   try{ lastId = localStorage.getItem('ai-session') || ''; }catch(e){}
@@ -996,6 +1311,11 @@ document.addEventListener('keydown', e => {
   else if (sessions.length) await openSession(sessions[0].id);
   else await newSession();
   inputEl.focus();
+  try{
+    const d = await api('/api/config');
+    appCfg = d.config; settingsProviders = d.providers || [];
+    if (!appCfg.setup_complete || appCfg.open_settings_on_start) openSettings(true);
+  }catch(e){}
 })();
 
 /* ---------- установка как приложение ---------- */
