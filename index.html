@@ -1045,6 +1045,9 @@ function renderGeneral(){
   box.appendChild(mkField('Порт локального сервера',
     boundInput('number', settingsDraft.port, 'port'),
     'Адрес приложения: http://127.0.0.1:' + settingsDraft.port + '/'));
+  box.appendChild(mkField('Таймаут модели, секунд',
+    boundInput('number', settingsDraft.request_timeout, 'request_timeout'),
+    'Если ответ зависнет — повтор, затем переход к следующей модели (30–600).'));
   box.appendChild(boundCheck('Открывать отдельным окном', settingsDraft.app_window, 'app_window',
     'Edge/Chrome без адресной строки; если выключить — обычный браузер.'));
   box.appendChild(boundCheck('Открывать настройки при запуске', settingsDraft.open_settings_on_start, 'open_settings_on_start',

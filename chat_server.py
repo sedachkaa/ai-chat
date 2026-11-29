@@ -131,6 +131,7 @@ def load_config():
     cfg.setdefault("app_window", True)
     cfg.setdefault("setup_complete", False)
     cfg.setdefault("open_settings_on_start", True)
+    cfg.setdefault("request_timeout", 120)
     return cfg
 
 
@@ -162,6 +163,7 @@ def public_config(cfg=None):
         ],
         "setup_complete": bool(cfg.get("setup_complete", False)),
         "open_settings_on_start": bool(cfg.get("open_settings_on_start", True)),
+        "request_timeout": int(cfg.get("request_timeout", 120)),
     }
 
 
@@ -192,6 +194,16 @@ def normalize_config(data, current):
     for flag in ("app_window", "open_settings_on_start"):
         if flag in data:
             cfg[flag] = bool(data[flag])
+
+    if "request_timeout" in data:
+        try:
+            timeout = int(data["request_timeout"])
+        except (TypeError, ValueError):
+            raise ValueError("таймаут должен быть числом")
+        if not 30 <= timeout <= 600:
+            raise ValueError("таймаут должен быть от 30 до 600 секунд")
+        cfg["request_timeout"] = timeout
+
     # раз настройки сохранены — мастер первого запуска больше не нужен
     cfg["setup_complete"] = True
 
@@ -452,15 +464,30 @@ def call_opencode(cfg, model, messages, system=None, activity=None):
     args = ["opencode", "run", "--model", "opencode/" + model,
             "--format", "json", "--archived"]
     try:
-        r = subprocess.run(
-            args, input=prompt,
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=300, cwd=ROOT,
-        )
-    except FileNotFoundError:
-        raise Fail("opencode CLI не найден")
-    except subprocess.TimeoutExpired:
-        raise Fail("таймаут 300 с", cooldown=60)
+        timeout = int(cfg.get("request_timeout", 120) or 120)
+    except (TypeError, ValueError):
+        timeout = 120
+    timeout = max(30, min(timeout, 600))
+
+    r = None
+    for attempt in range(2):
+        limit = timeout if attempt == 0 else min(timeout, 60)
+        try:
+            r = subprocess.run(
+                args, input=prompt,
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=limit, cwd=ROOT,
+            )
+            break
+        except FileNotFoundError:
+            raise Fail("opencode CLI не найден")
+        except subprocess.TimeoutExpired:
+            note(activity, "fail",
+                 f"таймаут {limit} с" + (", повторяю" if attempt == 0 else ""))
+            if attempt:
+                raise Fail(f"таймаут {limit} с после повтора", cooldown=30)
+    if r is None:
+        raise Fail("не удалось запустить модель")
 
     events = []
     for line in (r.stdout or "").splitlines():
