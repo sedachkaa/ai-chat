@@ -798,12 +798,69 @@ def find_app_browser():
     return None
 
 
+def screen_size():
+    """Реальное разрешение экрана — чтобы окно сразу открылось максимальным."""
+    try:
+        import ctypes
+        u = ctypes.windll.user32
+        return int(u.GetSystemMetrics(0)), int(u.GetSystemMetrics(1))
+    except Exception:
+        return 1280, 900
+
+
+def maximize_chat_window():
+    """Ставит окно чата в состояние «развёрнуто» через Win32."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u = ctypes.windll.user32
+        proto = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+        found = []
+
+        def cb(hwnd, _):
+            if not u.IsWindowVisible(hwnd):
+                return True
+            n = u.GetWindowTextLengthW(hwnd)
+            if not n:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            u.GetWindowTextW(hwnd, buf, n + 1)
+            if "AI-чат" in buf.value or "AI-chat" in buf.value:
+                found.append(hwnd)
+                return False
+            return True
+
+        u.EnumWindows(proto(cb), 0)
+        for hwnd in found:
+            u.ShowWindow(hwnd, 3)          # SW_MAXIMIZE
+            u.SetForegroundWindow(hwnd)
+        return bool(found)
+    except Exception:
+        return False
+
+
 def open_window(url, app_window=True):
-    """Открывает чат отдельным окном без адресной строки, если есть чем."""
+    """Открывает чат отдельным развёрнутым окном без адресной строки."""
     exe = find_app_browser() if app_window else None
     if exe:
         try:
-            subprocess.Popen([exe, f"--app={url}", "--window-size=1280,900"])
+            w, h = screen_size()
+            subprocess.Popen([
+                exe, f"--app={url}",
+                "--start-maximized",
+                f"--window-size={w},{h}",
+                "--window-position=0,0",
+            ])
+
+            def wait_and_maximize():
+                for _ in range(15):
+                    time.sleep(0.4)
+                    if maximize_chat_window():
+                        break
+
+            threading.Thread(target=wait_and_maximize, daemon=True).start()
             return
         except OSError:
             pass
