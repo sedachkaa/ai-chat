@@ -8,7 +8,7 @@ $shell = New-Object -ComObject WScript.Shell
 $sc = $shell.CreateShortcut($link)
 $sc.TargetPath = Join-Path $root "run.vbs"
 $sc.WorkingDirectory = $root
-$sc.IconLocation = (Join-Path $root "icon-512.png") + ",0"
+$sc.IconLocation = (Join-Path $root "favicon.ico") + ",0"
 $sc.Description = "AI-chat with automatic model switching"
 $sc.Save()
 

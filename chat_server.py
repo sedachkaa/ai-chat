@@ -26,6 +26,7 @@ STATIC_TYPES = {
     "/manifest.webmanifest": "application/manifest+json; charset=utf-8",
     "/sw.js": "text/javascript; charset=utf-8",
     "/favicon.svg": "image/svg+xml",
+    "/favicon.ico": "image/x-icon",
     "/icon-192.png": "image/png",
     "/icon-512.png": "image/png",
 }

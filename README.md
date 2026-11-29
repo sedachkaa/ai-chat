@@ -116,6 +116,9 @@ chat_server.py        сервер, переключение моделей, ч�
 index.html            интерфейс (один файл, без сборки)
 manifest.webmanifest  PWA-манифест
 sw.js                 service worker для установки приложения
+icon-192.png          иконки приложения
+icon-512.png
+favicon.ico           иконка для ярлыка Windows
 config.example.json   шаблон настроек
 opencode.example.json шаблон прав агента
 run.bat / run.vbs     запуск
