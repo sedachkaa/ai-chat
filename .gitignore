@@ -1,0 +1,21 @@
+# локальные настройки и ключи — не публикуем
+config.json
+config.local.json
+
+# сохранённые чаты пользователя
+sessions/
+
+# локальные права агента
+opencode.json
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# служебное
+.opencode/
+*.log
+.DS_Store
+Thumbs.db

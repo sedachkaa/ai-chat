@@ -1,0 +1,37 @@
+{
+  "port": 8765,
+  "app_window": true,
+  "system": "Ты дружелюбный ассистент. Отвечай по-русски, если пользователь пишет по-русски. Отвечай кратко и по делу.",
+
+  "keys": {
+    "github": "",
+    "mistral": "",
+    "cloudflare": "",
+    "cloudflare_account": "",
+    "deepseek": "",
+    "yandex": ""
+  },
+
+  "chain": [
+    { "provider": "opencode", "model": "deepseek-v4.1-flash-free" },
+    { "provider": "opencode", "model": "big-pickle" },
+    { "provider": "opencode", "model": "seaglass-alpha-free" },
+    { "provider": "opencode", "model": "nemotron-3.5-super-vl-free" },
+    { "provider": "opencode", "model": "hy4-flash-free" },
+    { "provider": "opencode", "model": "mimo-v2.6-flash-free" },
+    { "provider": "opencode", "model": "iceman-free" },
+    { "provider": "opencode", "model": "flint-40b-free" },
+    { "provider": "opencode", "model": "nemotron-3.5-lightning-free" },
+
+    { "provider": "github", "model": "openai/gpt-4o-mini" },
+    { "provider": "github", "model": "meta/Llama-3.3-70B-Instruct" },
+
+    { "provider": "mistral", "model": "mistral-small-latest" },
+
+    { "provider": "cloudflare", "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
+
+    { "provider": "deepseek", "model": "deepseek-chat" },
+
+    { "provider": "yandex", "model": "gpt://<folder_id>/yandexgpt-lite/latest" }
+  ]
+}
